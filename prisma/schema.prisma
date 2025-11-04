@@ -1,5 +1,5 @@
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
   output   = "../lib/generated/prisma"
 }
 
@@ -9,68 +9,128 @@ datasource db {
 }
 
 model User {
-  id            String  @id @default(cuid())
-  name          String
-  email         String
-  emailVerified Boolean @default(false)
-  imageUrl      String?
+  id              String  @id @default(cuid())
+  firstName       String
+  lastName        String
+  email           String
+  emailVerified   Boolean @default(false)
+  profileImageUrl String?
 
+  phoneNumber         String?
+  phoneNumberVerified Boolean @default(false)
+
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @default(now()) @updatedAt
+  sessions              Session[]
+  accounts              Account[]
+  memberships           Member[]
+  invitations           Invitation[]
+  defaultOrganizationId String?
+  defaultOrganization   Organization? @relation("UserDefaultOrg", fields: [defaultOrganizationId], references: [id], onDelete: SetNull)
+
+  @@unique([email])
+  @@unique([phoneNumber])
+  @@index([email])
+  @@index([phoneNumber])
+  @@map("user")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  providerAccountId     String
+  providerId            String // "credential", "google", "phone"
+  userId                String
   accessToken           String?
   refreshToken          String?
   idToken               String?
   accessTokenExpiresAt  DateTime?
   refreshTokenExpiresAt DateTime?
   scope                 String?
-  password              String?
+  password              String? // Hashed password
 
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @default(now()) @updatedAt
-  sessions  Session[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  members     Member[]
-  invitations Invitation[]
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([email])
+  accountId String
+
+  @@unique([providerId, providerAccountId])
+  @@index([userId])
+  @@map("account")
 }
 
 model Session {
   id        String   @id @default(cuid())
   expiresAt DateTime
   token     String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+
   ipAddress String?
   userAgent String?
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   activeOrganizationId String?
+  activeOrganization   Organization? @relation(fields: [activeOrganizationId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([token])
   @@index([userId])
   @@index([expiresAt])
+  @@index([token])
+  @@map("session")
 }
 
 model Verification {
-  id         String   @id @default(cuid())
+  id         String           @id @default(cuid())
   identifier String
+  type       VerificationType @default(EMAIL_VERIFICATION)
   value      String
   expiresAt  DateTime
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @default(now()) @updatedAt
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([identifier, value])
+  @@index([identifier])
+  @@map("verification")
+}
+
+enum VerificationType {
+  EMAIL_VERIFICATION
+  PHONE_VERIFICATION
+  PASSWORD_RESET
+  TWO_FACTOR_AUTH
 }
 
 model Organization {
-  id          String       @id @default(cuid())
-  name        String
-  slug        String?
-  logo        String?
-  createdAt   DateTime
-  metadata    String?
-  members     Member[]
-  invitations Invitation[]
+  id       String  @id @default(cuid())
+  name     String
+  slug     String?
+  logo     String?
+  metadata Json?
+
+  // type      OrganizationType @default(SCHOOL)
+
+  members      Member[]
+  invitations  Invitation[]
+  academicYear AcademicYear[]
+  Session      Session[]
+
+  defaultForUsers User[] @relation("UserDefaultOrg")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  isActive  Boolean   @default(true)
+  deletedAt DateTime?
 
   @@unique([slug])
+  @@index([slug])
+  @@index([isActive, id])
+  @@index([deletedAt])
+  @@map("organization")
 }
 
 model Member {
@@ -79,27 +139,93 @@ model Member {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId         String
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role           Role
-  createdAt      DateTime
+  role           MemberRole
+  status         MemberStatus
 
-  student Student?
-  teacher Teacher?
-  parent  Parent?
+  permissions String[] @default([])
+  student     Student?
+  teacher     Teacher?
+  parent      Parent?
+
+  invitedBy     String? // Email of inviter
+  invitedFromIp String?
+  invitationId  String? @unique
+  // Timestamps
+
+  joinedAt   DateTime  @default(now())
+  acceptedAt DateTime? // When user accepted invitation
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+  deletedBy  String? // userId who deleted
 
   @@unique([organizationId, userId])
   @@index([organizationId, role])
+  @@index([userId])
+  @@index([status])
+  @@map("member")
+}
+
+// Enhanced role system
+
+enum MemberRole {
+  OWNER // Full control, can delete org
+  ADMIN // Manage members, settings
+  TEACHER // Teaching staff
+  STUDENT // Student access
+  PARENT // Parent access  
+  MEMBER // Basic member
+  GUEST // Limited access
+}
+
+enum MemberStatus {
+  INVITED // Invitation sent, not accepted
+  ACTIVE // Active member
+  INACTIVE // Member inactive
+  REVOKED // Access revoked
+  DECLINED // Invitation declined
+}
+
+model AcademicYear {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  name      String // "2024-25", "Batch Jan–May", etc.
+  startDate DateTime
+  endDate   DateTime
+  isCurrent Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, name])
+  @@index([organizationId, isCurrent])
+  @@index([startDate, endDate])
 }
 
 model Invitation {
-  id             String       @id @default(cuid())
+  id             String           @id @default(cuid())
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   email          String
-  role           String?
-  status         String
+  role           MemberRole
+  token          String           @unique @default(cuid())
+  status         InvitationStatus
   expiresAt      DateTime
-  inviterId      String
-  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+  inviterId      String?
+  inviter        User?            @relation(fields: [inviterId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([organizationId])
+  @@index([status])
+  @@index([expiresAt])
+  @@index([token])
+  @@map("invitation")
 }
 
 enum InvitationStatus {
@@ -115,6 +241,8 @@ model Student {
   member   Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
   parents ParentStudent[]
+
+  @@index([memberId])
 }
 
 model Parent {
@@ -122,22 +250,24 @@ model Parent {
   memberId String @unique
   member   Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
-  phoneNumber String
-  children    ParentStudent[]
+  children ParentStudent[]
 }
 
 model ParentStudent {
   id           String   @id @default(cuid())
   relationship String
-  student      Student  @relation(fields: [studentId], references: [id])
+  student      Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
   studentId    String
-  parent       Parent   @relation(fields: [parentId], references: [id])
+  parent       Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
   parentId     String
   isPrimary    Boolean? @default(false)
-  // @@unique([studentId, parentId])
 
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([studentId, parentId])
   @@index([relationship])
-  @@index([parentId, studentId])
+  @@index([parentId, studentId, isPrimary])
 }
 
 model Teacher {
@@ -146,11 +276,4 @@ model Teacher {
   member   Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
   employeeCode String? @unique
-}
-
-enum Role {
-  ADMIN
-  STUDENT
-  TEACHER
-  PARENT
 }
